@@ -105,6 +105,50 @@ if ($is_free_level) {
     }
 }
 
+$next_paid_tier = null;
+$unlock_max_wd = 0.0;
+$unlock_unlimited = false;
+$can_afford_next_tier = false;
+$locked_unlock_amounts = [];
+
+if ($free_wd_limit_reached) {
+    $paid_rows = $pdo->query("SELECT id, name, price, min_wd, max_wd, is_genjutsu, is_genjutsu_hilang, price_genjutsu FROM memberships WHERE price > 0 AND is_active = 1 ORDER BY sort_order ASC")->fetchAll();
+    $bal_dep = (float)($user['balance_dep'] ?? 0);
+    $visible_paid = [];
+    foreach ($paid_rows as $pt) {
+        if (!empty($pt['is_genjutsu_hilang']) && $bal_dep >= (float)$pt['price']) {
+            continue;
+        }
+        $pt['effective_price'] = (!empty($pt['is_genjutsu']) && $bal_dep >= (float)$pt['price'])
+            ? (float)$pt['price_genjutsu']
+            : (float)$pt['price'];
+        $visible_paid[] = $pt;
+        $mwd = (float)$pt['max_wd'];
+        if ($mwd <= 0) {
+            $unlock_unlimited = true;
+        } elseif ($mwd > $unlock_max_wd) {
+            $unlock_max_wd = $mwd;
+        }
+    }
+    $next_paid_tier = $visible_paid[0] ?? null;
+    $can_afford_next_tier = $next_paid_tier !== null && $bal_dep >= (float)$next_paid_tier['effective_price'];
+
+    $unlock_pool = $predefined_amounts;
+    if ($unlock_max_wd > 0 && !in_array((int)$unlock_max_wd, $unlock_pool, true)) {
+        $unlock_pool[] = (int)$unlock_max_wd;
+        sort($unlock_pool);
+    }
+    $unlock_floor = max(50000, (int)$max_withdraw + 1);
+    foreach ($unlock_pool as $amt) {
+        if ($amt >= $unlock_floor && ($unlock_unlimited || $unlock_max_wd <= 0 || $amt <= (int)$unlock_max_wd)) {
+            $locked_unlock_amounts[] = $amt;
+        }
+    }
+    if (!$locked_unlock_amounts) {
+        $locked_unlock_amounts = [50000, 100000, 250000, 500000, 1000000];
+    }
+}
+
 // ── Double-submit prevention ──────────────────────────────────────────────
 $_ftk_wd = 'wd_form_token';
 if (empty($_SESSION[$_ftk_wd])) $_SESSION[$_ftk_wd] = bin2hex(random_bytes(16));
@@ -357,6 +401,28 @@ $wd_lv = $user_mem ? wd_level_status($pdo, (int)$user_mem['id']) : null;
 .wx-amt:disabled { opacity: .4; cursor: not-allowed; text-decoration: line-through; }
 .wx-empty { padding: 10px; border-radius: 12px; background: #fff3c4; color: #8a5a00; font-size: 12px; font-weight: 800; text-align: center; }
 
+/* ── Ajakan topup & unlock nominal besar (user free pasca-WD 1x) ── */
+.wx-unlock { position: relative; overflow: hidden; padding: 14px 13px; border-radius: 22px; background: linear-gradient(155deg, #fff6d6 0%, #fffaf0 55%, #fef3c7 100%); box-shadow: 0 0 0 2.5px #f59e0b, 0 5px 0 #d97706, 0 12px 24px rgba(180, 83, 9, .18); }
+.wx-unlock.pulse { animation: wxUnlockPulse .7s var(--pc-ease); }
+@keyframes wxUnlockPulse { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.025); box-shadow: 0 0 0 4px #f59e0b, 0 5px 0 #d97706, 0 16px 32px rgba(245, 158, 11, .35); } }
+.wx-unlock-top { display: flex; align-items: center; gap: 10px; }
+.wx-unlock-top .g-slot { width: 46px; height: 46px; background: radial-gradient(circle at 50% 35%, #fff 0%, #fef08a 80%); }
+.wx-unlock-tx { flex: 1; min-width: 0; }
+.wx-unlock-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: .4px; color: #92400e; background: #fde68a; }
+.wx-unlock-tx h2 { margin: 4px 0 2px; font-family: var(--pc-font); font-size: 16.5px; font-weight: 700; line-height: 1.15; color: #78350f; }
+.wx-unlock-tx p { margin: 0; font-size: 11.5px; font-weight: 700; line-height: 1.4; color: #92400e; }
+.wx-unlock-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.wx-unlock-stats div { min-width: 0; padding: 6px 5px; border-radius: 12px; text-align: center; background: rgba(255, 255, 255, .88); box-shadow: inset 0 0 0 1.5px #fde68a; }
+.wx-unlock-stats small { display: block; font-size: 9.5px; font-weight: 900; color: #a16207; }
+.wx-unlock-stats b { display: block; font-size: 12px; font-weight: 900; color: #451a03; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wx-unlock-act { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 11px; }
+.wx-unlock-act .g-btn { min-height: 44px; padding: 0 10px; font-size: 13.5px; }
+.wx-unlock-amts { margin-top: 10px; padding-top: 9px; border-top: 1.5px dashed #f1dfb4; }
+.wx-unlock-amts-h { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 900; color: #92400e; }
+.wx-unlock-amts-h i { font-size: 14px; color: #d97706; flex-shrink: 0; }
+.wx-amt.locked { display: inline-flex; align-items: center; gap: 4px; color: #92400e; background: #fef3c7; box-shadow: inset 0 0 0 1.5px #fcd34d, 0 3px 0 #f59e0b; opacity: .92; }
+.wx-amt.locked i { font-size: 12px; color: #d97706; }
+
 /* ── Label kiriman ── */
 .wx-label { position: relative; padding: 12px 12px 11px; border-radius: 18px; background: repeating-linear-gradient(135deg, #fff 0 10px, #fffaf0 10px 20px); box-shadow: 0 0 0 2px #e6c886, 0 4px 0 #d9b25a; }
 .wx-label::before { content: ''; position: absolute; inset: 6px; border-radius: 13px; border: 2px dashed #e6c886; pointer-events: none; }
@@ -449,6 +515,33 @@ $wx_mx = 110 - 90 * cos(M_PI * $wx_minf); $wx_my = 106 - 90 * sin(M_PI * $wx_min
     <div class="wx-note <?= $wd_note[0] ?>" data-rv><i class="ph-fill <?= $wd_note[1] ?>"></i><span><?= htmlspecialchars($wd_note[2]) ?></span></div>
   <?php endif; ?>
 
+  <?php if ($free_wd_limit_reached): ?>
+    <section class="wx-unlock" id="wx-unlock-card" data-rv style="--d:.05s">
+      <div class="wx-unlock-top">
+        <span class="g-slot"><img src="/assets/img/icons3d/chest_open.png" alt=""></span>
+        <div class="wx-unlock-tx">
+          <span class="wx-unlock-badge"><i class="ph-fill ph-lock-key-open"></i> JATAH WD GRATIS 1X SELESAI</span>
+          <h2>Topup &amp; Buka Nominal Lebih Besar!</h2>
+          <p>Akun <strong><?= htmlspecialchars($user_mem['name'] ?? 'Gratis') ?></strong> sudah memakai 1x tarik gratis. Topup Saldo Beli lalu upgrade level untuk tarik berkali-kali<?= $unlock_unlimited ? ' tanpa batas maksimal' : ($unlock_max_wd > 0 ? ' hingga ' . format_rp($unlock_max_wd) : '') ?>.</p>
+        </div>
+      </div>
+      <div class="wx-unlock-stats">
+        <div><small>Saldo Beli</small><b><?= format_rp((float)($user['balance_dep'] ?? 0)) ?></b></div>
+        <div><small>Mulai Level</small><b><?= $next_paid_tier ? format_rp((float)$next_paid_tier['effective_price']) : 'Berbayar' ?></b></div>
+        <div><small>Maks Tarik</small><b><?= $unlock_unlimited ? 'Bebas' : ($unlock_max_wd > 0 ? $wd_short($unlock_max_wd) : 'Lebih Besar') ?></b></div>
+      </div>
+      <div class="wx-unlock-act">
+        <?php if ($can_afford_next_tier): ?>
+          <a href="/upgrade" class="g-btn gold shine"><img src="/assets/img/icons3d/upgrade.png" alt="">Upgrade Level</a>
+          <a href="/deposit" class="g-btn soft"><img src="/assets/img/icons3d/coins.png" alt="">Topup Lagi</a>
+        <?php else: ?>
+          <a href="/deposit" class="g-btn gold shine"><img src="/assets/img/icons3d/coins.png" alt="">Topup Sekarang</a>
+          <a href="/upgrade" class="g-btn sky"><img src="/assets/img/icons3d/upgrade.png" alt="">Lihat Level</a>
+        <?php endif; ?>
+      </div>
+    </section>
+  <?php endif; ?>
+
   <?php if ($wd_lv && $wd_lv['show']): ?>
     <div class="wx-lvl s-<?= $wd_lv['state'] ?>" data-rv>
       <span class="g-slot"><img src="/assets/img/icons3d/<?= $wd_lv['state'] === 'normal' ? 'speed' : 'bell' ?>.png" alt=""></span>
@@ -464,7 +557,7 @@ $wx_mx = 110 - 90 * cos(M_PI * $wx_minf); $wx_my = 106 - 90 * sin(M_PI * $wx_min
 
     <section class="g-panel" data-rv style="--d:.06s">
       <div class="wx-pick">
-        <small>Mau tarik berapa?</small>
+        <small><?= $free_wd_limit_reached ? 'Jatah tarik gratis (1x) sudah terpakai' : 'Mau tarik berapa?' ?></small>
         <div class="wx-pick-amt none" id="wx-pick-amt">Rp 0</div>
         <div class="wx-left">Sisa saldo <b id="wx-left">Rp <?= number_format((float)$user['balance_wd'], 0, ',', '.') ?></b></div>
       </div>
@@ -474,10 +567,20 @@ $wx_mx = 110 - 90 * cos(M_PI * $wx_minf); $wx_my = 106 - 90 * sin(M_PI * $wx_min
       <div class="wx-amts">
         <?php foreach ($available_amounts as $amt): ?>
           <button type="button" class="wd-amt-btn wx-amt" data-value="<?= $amt ?>" title="<?= format_rp($amt) ?>"
-            onclick="selectWdAmount(this, <?= $amt ?>)" <?= !$level_blocked && $amt > (float)$user['balance_wd'] ? 'disabled' : '' ?>><?= $wd_short((float)$amt) ?></button>
+            onclick="selectWdAmount(this, <?= $amt ?>)" <?= ($free_wd_limit_reached || (!$level_blocked && $amt > (float)$user['balance_wd'])) ? 'disabled' : '' ?>><?= $wd_short((float)$amt) ?></button>
         <?php endforeach; ?>
       </div>
       <?php if (!$available_amounts): ?><div class="wx-empty">Belum ada nominal yang tersedia.</div><?php endif; ?>
+      <?php if ($free_wd_limit_reached && $locked_unlock_amounts): ?>
+        <div class="wx-unlock-amts">
+          <div class="wx-unlock-amts-h"><i class="ph-fill ph-lock-key"></i><span>Nominal lebih besar terkunci — topup &amp; upgrade untuk membuka:</span></div>
+          <div class="wx-amts">
+            <?php foreach ($locked_unlock_amounts as $uAmt): ?>
+              <button type="button" class="wx-amt locked" title="<?= format_rp($uAmt) ?> (Terkunci)" onclick="promptUnlockTopup('<?= format_rp($uAmt) ?>')"><i class="ph-fill ph-lock-simple"></i><?= $wd_short((float)$uAmt) ?></button>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
     </section>
 
     <section class="wx-label" data-rv style="--d:.1s">
@@ -510,7 +613,17 @@ $wx_mx = 110 - 90 * cos(M_PI * $wx_minf); $wx_my = 106 - 90 * sin(M_PI * $wx_min
         <button type="submit" id="wd-submit-btn" class="wx-go g-btn gold full shine"><img src="/assets/img/icons3d/moneybag.png" alt=""><span>Kirim ke rekening</span></button>
       <?php else: ?>
         <button type="button" class="wx-go g-btn full" disabled><i class="ph-fill ph-lock-simple"></i><?= htmlspecialchars($wd_btn[0]) ?></button>
-        <?php if ($free_wd_limit_reached || ($wd_btn[0] === 'Butuh upgrade level')): ?>
+        <?php if ($free_wd_limit_reached): ?>
+          <div class="wx-unlock-act" style="margin-top:0">
+            <?php if ($can_afford_next_tier): ?>
+              <a href="/upgrade" class="g-btn gold full shine"><img src="/assets/img/icons3d/upgrade.png" alt="">Upgrade Level</a>
+              <a href="/deposit" class="g-btn soft full"><img src="/assets/img/icons3d/coins.png" alt="">Topup Saldo</a>
+            <?php else: ?>
+              <a href="/deposit" class="g-btn gold full shine"><img src="/assets/img/icons3d/coins.png" alt="">Topup Saldo</a>
+              <a href="/upgrade" class="g-btn sky full"><img src="/assets/img/icons3d/upgrade.png" alt="">Unlock Nominal</a>
+            <?php endif; ?>
+          </div>
+        <?php elseif ($wd_btn[0] === 'Butuh upgrade level'): ?>
           <a href="/upgrade" class="g-btn gold full shine"><img src="/assets/img/icons3d/upgrade.png" alt="">Level Up untuk buka withdraw</a>
         <?php endif; ?>
       <?php endif; ?>
@@ -593,6 +706,19 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 
 <script>
+function promptUnlockTopup(amtLabel) {
+  if (typeof nToast !== 'undefined') {
+    nToast('Topup Saldo Beli & upgrade level untuk membuka nominal ' + amtLabel + '!', 'warn', 4000);
+  }
+  const card = document.getElementById('wx-unlock-card');
+  if (card) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.remove('pulse');
+    void card.offsetWidth;
+    card.classList.add('pulse');
+  }
+}
+
 function selectWdAmount(btn, val) {
   document.querySelectorAll('.wd-amt-btn').forEach(el => el.classList.remove('active'));
   btn.classList.add('active');
