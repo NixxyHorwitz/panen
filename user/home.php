@@ -630,6 +630,22 @@ require dirname(__DIR__) . '/partials/header.php';
 .h-tile:active .h-tile-ic { transform: translateY(3px) scale(.9); box-shadow: inset 0 0 0 2px #f6e2b0, 0 1px 0 #ecd59c; }
 .h-tile span { color: #5a4318; }
 
+/* Tile Level Up: disorot (slot emas berkilau + badge) */
+.h-tile.is-up .h-tile-ic {
+  overflow: visible; background: radial-gradient(circle at 50% 30%, #fff7cc 0%, #ffd54f 55%, #f6b70a 100%) !important;
+  box-shadow: inset 0 0 0 2px #fff3c4, 0 4px 0 #b07800, 0 0 0 0 rgba(246, 183, 10, .55), 0 8px 14px rgba(176, 120, 0, .35);
+  animation: hUpPulse 1.8s ease-in-out infinite;
+}
+.h-tile.is-up .h-tile-ic::before { content: ''; position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none;
+  background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, .85) 50%, transparent 65%) -60px 0 / 200% 100% no-repeat; animation: hUpShine 2.6s ease-in-out infinite; }
+.h-tile.is-up .h-tile-ic img { position: relative; animation: hBob 2.4s ease-in-out infinite; }
+.h-tile.is-up .h-up-badge { position: absolute; z-index: 2; top: -8px; right: -12px; padding: 1px 6px; border-radius: 999px; font-size: 9px; font-weight: 900; line-height: 1.5; letter-spacing: .3px; color: #fff;
+  background: linear-gradient(180deg, #fb7185, #e11d48); box-shadow: 0 2px 0 #9f1239, 0 0 0 2px #fff; animation: hWiggle 3s ease-in-out infinite; }
+.h-tile.is-up > span:last-child { padding: 1px 8px; border-radius: 999px; color: #fff; font-weight: 900; background: linear-gradient(180deg, #22c55e, #15803d); box-shadow: 0 2px 0 #11622f; }
+@keyframes hUpPulse { 50% { box-shadow: inset 0 0 0 2px #fff3c4, 0 4px 0 #b07800, 0 0 0 7px rgba(246, 183, 10, 0), 0 8px 18px rgba(246, 183, 10, .55); } }
+@keyframes hUpShine { 0%, 45% { background-position: -60px 0; } 100% { background-position: 80px 0; } }
+@media (prefers-reduced-motion: reduce) { .h-tile.is-up .h-tile-ic, .h-tile.is-up .h-tile-ic::before, .h-tile.is-up .h-tile-ic img, .h-tile.is-up .h-up-badge { animation: none; } }
+
 /* Ikon 3D di kartu story & modal */
 .h-slide-ic { background: rgba(255, 255, 255, .9); box-shadow: 0 6px 14px rgba(0, 0, 0, .15); }
 .h-slide-ic img { width: 50px; height: 50px; object-fit: contain; }
@@ -841,6 +857,8 @@ require dirname(__DIR__) . '/partials/header.php';
       $tid = (string)($t['id'] ?? '');
       $mark = '';
       if ($tid === 'checkin' && !$is_guest) $mark = $has_checked_in_today ? '<span class="h-ok"><i class="ph-bold ph-check"></i></span>' : '<span class="h-ping"></span>';
+      $is_up = $tid === 'upgrade' || str_contains((string)($t['url'] ?? ''), 'upgrade');
+      if ($is_up) $mark .= '<span class="h-up-badge">NAIK!</span>';
       $ic = '<span class="h-tile-ic"><img src="' . $ic3d($iconFor($t)) . '" alt="" width="46" height="46">' . $mark . '</span>';
       $rv = 'data-rv style="--d:' . number_format(0.05 * $ti, 2) . 's"';
     ?>
@@ -849,7 +867,7 @@ require dirname(__DIR__) . '/partials/header.php';
       <?php elseif ($tid === 'threads'): ?>
         <button type="button" class="h-tile" id="tour-threads-promo-card" <?= $rv ?> onclick="openThreadsPromoModal()"><?= $ic ?><span><?= htmlspecialchars((string)$t['label']) ?></span></button>
       <?php else: ?>
-        <a href="<?= htmlspecialchars((string)$t['url']) ?>" class="h-tile" <?= $rv ?>><?= $ic ?><span><?= htmlspecialchars((string)$t['label']) ?></span></a>
+        <a href="<?= htmlspecialchars((string)$t['url']) ?>" class="h-tile<?= $is_up ? ' is-up' : '' ?>" <?= $rv ?>><?= $ic ?><span><?= htmlspecialchars((string)$t['label']) ?></span></a>
       <?php endif; ?>
     <?php endforeach; ?>
   </nav>
