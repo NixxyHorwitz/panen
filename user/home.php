@@ -630,6 +630,16 @@ require dirname(__DIR__) . '/partials/header.php';
 .h-tile:active .h-tile-ic { transform: translateY(3px) scale(.9); box-shadow: inset 0 0 0 2px #f6e2b0, 0 1px 0 #ecd59c; }
 .h-tile span { color: #5a4318; }
 
+/* Tombol menu lebih terlihat: slot berwarna (warna dari CMS) + bibir tombol tegas */
+.h-menu .h-tile-ic {
+  width: 56px; height: 56px; border-radius: 18px;
+  background: radial-gradient(circle at 50% 28%, rgba(255, 255, 255, .55) 0 30%, transparent 62%), var(--tb, linear-gradient(145deg, #ffd54f, #f6b70a)) !important;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .55), 0 4px 0 rgba(60, 35, 0, .28), 0 9px 14px rgba(60, 35, 0, .18);
+}
+.h-menu .h-tile-ic img { filter: drop-shadow(0 3px 3px rgba(0, 0, 0, .3)); }
+.h-menu .h-tile:active .h-tile-ic { transform: translateY(3px) scale(.93); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .55), 0 1px 0 rgba(60, 35, 0, .28); }
+.h-menu .h-tile > span:last-child { font-size: 12px; font-weight: 900; color: #3a2508; }
+
 /* Tile Level Up: disorot (slot emas berkilau + badge) */
 .h-tile.is-up .h-tile-ic {
   overflow: visible; background: radial-gradient(circle at 50% 30%, #fff7cc 0%, #ffd54f 55%, #f6b70a 100%) !important;
@@ -859,7 +869,9 @@ require dirname(__DIR__) . '/partials/header.php';
       if ($tid === 'checkin' && !$is_guest) $mark = $has_checked_in_today ? '<span class="h-ok"><i class="ph-bold ph-check"></i></span>' : '<span class="h-ping"></span>';
       $is_up = $tid === 'upgrade' || str_contains((string)($t['url'] ?? ''), 'upgrade');
       if ($is_up) $mark .= '<span class="h-up-badge">NAIK!</span>';
-      $ic = '<span class="h-tile-ic"><img src="' . $ic3d($iconFor($t)) . '" alt="" width="46" height="46">' . $mark . '</span>';
+      $tb = trim((string)($t['bg'] ?? ''));
+      $tbStyle = $tb !== '' && !preg_match('/[;{}<>"]/', $tb) ? ' style="--tb:' . htmlspecialchars($tb) . '"' : '';
+      $ic = '<span class="h-tile-ic"' . $tbStyle . '><img src="' . $ic3d($iconFor($t)) . '" alt="" width="46" height="46">' . $mark . '</span>';
       $rv = 'data-rv style="--d:' . number_format(0.05 * $ti, 2) . 's"';
     ?>
       <?php if ($tid === 'checkin'): ?>
