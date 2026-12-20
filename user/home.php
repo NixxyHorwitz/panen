@@ -344,6 +344,21 @@ require dirname(__DIR__) . '/partials/header.php';
 .h-dep { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; font-weight: 800; color: var(--pc-muted); }
 .h-dep b { font-family: var(--pc-font); font-size: 13.5px; font-weight: 600; color: var(--pc-ink); }
 .h-dep a { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; min-height: 30px; padding: 0 10px; border-radius: 10px; font-size: 12px; font-weight: 900; color: var(--pc-green-m); text-decoration: none; background: var(--pc-green-l); }
+/* Tombol Level Up di kartu saldo */
+.h-up { position: relative; overflow: hidden; display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 8px 8px 8px 10px; border-radius: 16px; text-decoration: none; color: #4a2b00;
+  background: linear-gradient(135deg, #fff3c4, #ffd54f 55%, #f6b70a); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .7), 0 4px 0 #b07800, 0 8px 16px rgba(176, 120, 0, .3);
+  transition: transform .15s var(--pc-ease), box-shadow .15s; }
+.h-up::after { content: ''; position: absolute; top: 0; left: -70%; width: 45%; height: 100%; transform: skewX(-20deg); pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .75), transparent); animation: hShine 3s ease-in-out infinite; }
+.h-up:active { transform: translateY(3px); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .7), 0 1px 0 #b07800; }
+.h-up img { width: 38px; height: 38px; flex-shrink: 0; object-fit: contain; filter: drop-shadow(0 3px 3px rgba(120, 70, 10, .35)); animation: hBob 2.6s ease-in-out infinite; }
+.h-up-tx { flex: 1; min-width: 0; line-height: 1.2; }
+.h-up-tx b { display: block; font-family: var(--pc-font); font-size: 15px; font-weight: 700; }
+.h-up-tx small { display: block; font-size: 11px; font-weight: 800; color: #7a4f00; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.h-up-go { flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; padding: 7px 11px; border-radius: 11px; font-size: 12px; font-weight: 900; color: #fff;
+  background: linear-gradient(180deg, #22c55e, #15803d); box-shadow: 0 3px 0 #11622f; animation: hUpNudge 2.4s ease-in-out infinite; }
+@keyframes hUpNudge { 0%, 70%, 100% { transform: none; } 80% { transform: translateX(3px); } 90% { transform: translateX(-1px); } }
+@media (prefers-reduced-motion: reduce) { .h-up::after, .h-up img, .h-up-go { animation: none; } }
 .h-acts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
 .h-act { display: flex; flex-direction: column; align-items: center; gap: 5px; text-decoration: none; color: var(--pc-ink); font-size: 11.5px; font-weight: 800; }
 .h-act-ic {
@@ -747,6 +762,14 @@ require dirname(__DIR__) . '/partials/header.php';
         <?php if (!$is_guest): ?>
         <div class="h-dep">Saldo beli <b>Rp <?= $rp0((float)($user['balance_dep'] ?? 0)) ?></b><a href="/deposit" class="rp"><i class="ph-bold ph-plus"></i>Deposit</a></div>
         <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if (!$is_guest): ?>
+        <a href="/upgrade" class="h-up" id="tour-btn-upgrade">
+          <img src="<?= $ic3d('upgrade') ?>" alt="" width="38" height="38">
+          <span class="h-up-tx"><b>Level Up</b><small>Pangkat: <?= htmlspecialchars((string)$membership_name) ?> · kuota &amp; WD naik</small></span>
+          <span class="h-up-go">Naik<i class="ph-bold ph-caret-right"></i></span>
+        </a>
         <?php endif; ?>
 
         <?php if ($H['show_quick_actions']): ?>
