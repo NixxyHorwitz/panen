@@ -2,7 +2,7 @@
  * farm_engine.js — Sawah Panen Cuan 3D engine
  *
  * Isi file (semua global, tanpa bundler — dimuat setelah three r128, OrbitControls & GSAP):
- *   FarmAudio   synthesizer Web Audio API (tanpa file mp3) + haptic
+ *   FarmAudio   sampel SFX CC0 + ambient pantai (assets/sfx/farm) + haptic
  *   FarmAPI     dispatcher fetch() ke /api/farm_action.php (header CSRF)
  *   FarmEngine  Scene, kamera, lampu, mesh prosedural, state 12 petak,
  *               raycast (tap), partikel, dan sekuens animasi "juicy".
@@ -218,12 +218,22 @@
   }
 
   /* ══════════════════════════════════════════════════════════
-     AUDIO SYNTH (Web Audio API — nol aset eksternal)
+     AUDIO — sampel CC0 dari OpenGameArt (lihat assets/sfx/farm/CREDITS.txt)
+     SFX one-shot + ambient pantai (ombak, burung, camar) + haptic
      ══════════════════════════════════════════════════════════ */
+  const SFX_BASE = '/assets/sfx/farm/';
+  const SFX_FILES = {
+    tick: 'tick.wav', plant: 'plant.ogg', water: 'water.ogg', coin: 'coin.ogg', harvest: 'harvest.mp3',
+    levelup: 'levelup.mp3', unlock: 'unlock.mp3', error: 'error.mp3', swoosh: 'swoosh.wav',
+    wave1: 'wave1.flac', wave2: 'wave2.flac', birds: 'birds.ogg', gull1: 'gull1.wav', gull2: 'gull2.wav',
+  };
+  const AMB_VOL = 0.55;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+
   class FarmAudio {
     constructor() {
-      this.ctx = null;
-      this.master = null;
+      this.ctx = null; this.master = null; this.sfxBus = null; this.ambBus = null;
+      this.buf = {}; this.loading = null; this.ambOn = false;
       try { this.muted = localStorage.getItem('farm_muted') === '1'; } catch (e) { this.muted = false; }
     }
 
@@ -234,66 +244,95 @@
         if (!AC) return;
         this.ctx = new AC();
         const comp = this.ctx.createDynamicsCompressor();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = 0.55;
+        this.master = this.ctx.createGain(); this.master.gain.value = 0.9;
         this.master.connect(comp).connect(this.ctx.destination);
+        this.sfxBus = this.ctx.createGain(); this.sfxBus.connect(this.master);
+        this.ambBus = this.ctx.createGain(); this.ambBus.gain.value = 0; this.ambBus.connect(this.master);
+        // Hemat baterai: hentikan semua suara saat tab/aplikasi tidak terlihat
+        document.addEventListener('visibilitychange', () => {
+          if (!this.ctx) return;
+          if (document.visibilityState === 'visible') this.ctx.resume(); else this.ctx.suspend();
+        });
+        this._load();
+        this._startAmbient();
       }
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx.state === 'suspended' && document.visibilityState === 'visible') this.ctx.resume();
     }
 
     setMuted(m) {
       this.muted = !!m;
       try { localStorage.setItem('farm_muted', this.muted ? '1' : '0'); } catch (e) { /* storage diblokir */ }
+      this._fadeAmb();
     }
 
     _ok() { return this.ctx && !this.muted && this.ctx.state === 'running'; }
 
-    /** Satu nada dengan envelope attack-decay; opsional sweep frekuensi. */
-    tone(freq, dur, type = 'sine', vol = 0.3, when = 0, freqEnd = null) {
-      if (!this._ok()) return;
-      const t = this.ctx.currentTime + when;
-      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-      o.type = type;
-      o.frequency.setValueAtTime(freq, t);
-      if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t + dur * 0.8);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g).connect(this.master);
-      o.start(t); o.stop(t + dur + 0.02);
+    _load() {
+      if (this.loading) return this.loading;
+      const decode = (ab) => new Promise((res, rej) => this.ctx.decodeAudioData(ab, res, rej));
+      this.loading = Promise.all(Object.keys(SFX_FILES).map((k) =>
+        fetch(SFX_BASE + SFX_FILES[k])
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+          .then(decode)
+          .then((b) => { this.buf[k] = b; })
+          .catch(() => { /* format tak didukung / gagal unduh: lewati suara ini */ })
+      ));
+      return this.loading;
     }
 
-    /** Burst noise terfilter (air, swoosh). */
-    noise(dur, f0, f1, vol = 0.25, when = 0, q = 1.2) {
-      if (!this._ok()) return;
-      const t = this.ctx.currentTime + when, len = Math.ceil(this.ctx.sampleRate * dur);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      const src = this.ctx.createBufferSource(), bp = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
-      src.buffer = buf; bp.type = 'bandpass'; bp.Q.value = q;
-      bp.frequency.setValueAtTime(f0, t);
-      bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.15);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(bp).connect(g).connect(this.master);
-      src.start(t); src.stop(t + dur + 0.02);
+    /** Putar satu sampel ke bus tertentu. */
+    play(name, vol = 1, rate = 1, bus = null, pan = 0) {
+      const b = this.buf[name];
+      if (!b || !this._ok()) return null;
+      const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
+      src.buffer = b; src.playbackRate.value = rate; g.gain.value = vol;
+      let out = g;
+      if (pan && this.ctx.createStereoPanner) { const p = this.ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); out = p; }
+      src.connect(g); out.connect(bus || this.sfxBus);
+      src.start();
+      return src;
     }
 
-    /** "pop/blip" marimba: sweep 300→600 Hz + harmonik lembut. */
-    soundPlant() { this.tone(300, 0.18, 'sine', 0.45, 0, 600); this.tone(1200, 0.08, 'sine', 0.08, 0.01); }
-    /** Arpeggio mayor C5-E5-G5-C6 dengan kilau. */
-    soundHarvest() {
-      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => { this.tone(f, 0.32, 'triangle', 0.28, i * 0.075); this.tone(f * 2, 0.18, 'sine', 0.05, i * 0.075 + 0.02); });
-      this.tone(2093, 0.5, 'sine', 0.05, 0.32);
+    _fadeAmb() {
+      if (!this.ambBus) return;
+      this.ambBus.gain.setTargetAtTime(this.muted ? 0 : AMB_VOL, this.ctx.currentTime, 0.6);
     }
-    /** Ping logam ganda 987 Hz & 1318 Hz. */
-    soundCoin(vol = 0.25) { this.tone(987.77, 0.12, 'triangle', vol, 0); this.tone(1318.51, 0.28, 'triangle', vol, 0.075); }
-    soundWater() { this.noise(0.7, 900, 3200, 0.22, 0, 0.8); this.noise(0.5, 2500, 1500, 0.08, 0.15, 2); }
-    soundError() { this.tone(150, 0.2, 'square', 0.16); this.tone(110, 0.16, 'square', 0.1, 0.09); }
-    soundSwoosh() { this.noise(0.28, 350, 3200, 0.3, 0, 1.6); }
-    soundUnlock() { this.soundCoin(0.22); [392, 523.25, 783.99].forEach((f, i) => this.tone(f, 0.25, 'sine', 0.2, 0.12 + i * 0.07)); }
-    soundTick() { this.tone(1800, 0.03, 'square', 0.05); }
+
+    /** Ambient pantai: burung (loop) + ombak & camar acak agar tidak terdengar berulang. */
+    _startAmbient() {
+      if (this.ambOn) return;
+      this.ambOn = true;
+      this._fadeAmb();
+      this.loading.then(() => {
+        if (this.buf.birds) {
+          const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+          s.buffer = this.buf.birds; s.loop = true; g.gain.value = 0.45;
+          s.connect(g).connect(this.ambBus); s.start();
+        }
+        const wave = () => {
+          if (this.ctx.state === 'running') this.play(Math.random() < 0.55 ? 'wave1' : 'wave2', rnd(0.55, 0.9), rnd(0.9, 1.04), this.ambBus, rnd(-0.5, 0.5));
+          setTimeout(wave, rnd(2200, 4200));
+        };
+        const gull = () => {
+          if (this.ctx.state === 'running') this.play(Math.random() < 0.5 ? 'gull1' : 'gull2', rnd(0.25, 0.45), rnd(0.92, 1.08), this.ambBus, rnd(-0.8, 0.8));
+          setTimeout(gull, rnd(9000, 22000));
+        };
+        wave(); setTimeout(wave, 1600);
+        setTimeout(gull, rnd(3000, 7000));
+      });
+    }
+
+    soundPlant() { this.play('plant', 0.9, rnd(0.95, 1.08)); }
+    soundHarvest() { this.play('harvest', 0.9); }
+    soundLevelUp() { this.play('levelup', 0.9); }
+    soundCoin(vol = 0.25) { this.play('coin', Math.min(1, vol * 3.2), rnd(0.97, 1.05)); }
+    /** Koin beruntun (ikon terbang): nada naik tiap koin. */
+    soundCoinStep(k = 0) { this.play('coin', 0.45, 1 + Math.min(k, 10) * 0.06); }
+    soundWater() { this.play('water', 0.8, rnd(0.95, 1.05)); }
+    soundError() { this.play('error', 0.8); }
+    soundSwoosh() { this.play('swoosh', 0.7, rnd(0.95, 1.05)); }
+    soundUnlock() { this.play('unlock', 0.85); }
+    soundTick() { this.play('tick', 0.5); }
 
     vibrate(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* tidak didukung */ } }
   }
@@ -2232,7 +2271,7 @@
       global.gsap.delayedCall(0.45, () => {
         const from = this.toScreen(V(c.x, 2.4, c.z));
         this.flyIcons(from, this.barnEl, iconHtml(this.icon('crop:' + (res.crop_id || (crop && crop.id))), cropIcon(gh.model)), Math.min(res.yield || 1, 6), (k, last) => {
-          this.audio.tone(880 + k * 90, 0.08, 'triangle', 0.15);
+          this.audio.soundCoinStep(k);
           if (last) this.audio.soundCoin(0.2);
         });
       });

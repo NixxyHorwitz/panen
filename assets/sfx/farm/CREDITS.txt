@@ -1,0 +1,22 @@
+Suara Sawah (farm) — semua berlisensi CC0 1.0 (domain publik), diunduh dari OpenGameArt.org.
+
+tick.wav      click1.wav        — "51 UI sound effects (buttons, switches and clicks)" oleh Kenney
+              https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+plant.ogg     pop1.ogg          — "3 Pop Sounds" oleh wubitog
+              https://opengameart.org/content/3-pop-sounds
+water.ogg     splash_02.ogg     — "40 CC0 water / splash / slime SFX" oleh rubberduck
+              https://opengameart.org/content/40-cc0-water-splash-slime-sfx
+coin.ogg      coin.1.ogg        — "12 Coin Sound Effects" oleh starninjas
+              https://opengameart.org/content/12-coin-sound-effects
+harvest.mp3   Item Pickup.mp3   — "7 Assorted Sound Effects (Menu, Level Up)" oleh joth
+levelup.mp3   Level Up.mp3        https://opengameart.org/content/7-assorted-sound-effects-menu-level-up
+unlock.mp3    Ability Learn.mp3
+error.mp3     Menu Error.mp3
+swoosh.wav    swish-1.wav       — "Swishes Sound Pack" oleh artisticdude
+              https://opengameart.org/content/swishes-sound-pack
+wave1.flac    wave_01 / wave_02 — "Beach Ocean Waves" (rekaman jasinski, diunggah qubodup)
+wave2.flac                        https://opengameart.org/content/beach-ocean-waves
+birds.ogg     birds-isaiah658   — "Ambient Bird Sounds" oleh isaiah658
+              https://opengameart.org/content/ambient-bird-sounds
+gull1.wav     Seagull Ambient 3 — "Solo Seagull Sound Effects" oleh rango-mango
+gull2.wav     Seagull Ambient 5   https://opengameart.org/content/solo-seagull-sound-effects

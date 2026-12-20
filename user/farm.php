@@ -746,6 +746,8 @@ img { -webkit-user-drag: none; }
     if (b.dataset.open === 'seeds') seedTarget = null;
     openLayer(b.dataset.open);
   }));
+  // Ambient pantai mulai di sentuhan pertama mana pun (browser melarang autoplay sebelum ada gesture)
+  ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => audio.unlock(), { once: true, passive: true }));
   $('btn-mute').addEventListener('click', () => { audio.unlock(); audio.setMuted(!audio.muted); renderHUD(); });
   $('btn-gift').addEventListener('click', () => { audio.unlock(); audio.soundTick(); openLayer('gift'); });
 
@@ -1078,7 +1080,7 @@ img { -webkit-user-drag: none; }
         setState(res.state);
         if (res.level_up) {
           engine.celebrate();
-          setTimeout(() => { audio.soundHarvest(); toast('Naik ke Level ' + res.level_up + '! Bibit baru mungkin sudah terbuka.', 'gold', 'ph-crown'); }, 600);
+          setTimeout(() => { audio.soundLevelUp(); toast('Naik ke Level ' + res.level_up + '! Bibit baru mungkin sudah terbuka.', 'gold', 'ph-crown'); }, 600);
         }
       });
     })).then(() => out);
@@ -1118,7 +1120,7 @@ img { -webkit-user-drag: none; }
     const lr = $('farm-labels').getBoundingClientRect(), br = $('dock-barn').getBoundingClientRect();
     const from = { x: br.left + br.width / 2 - lr.left, y: br.top - lr.top };
     engine.flyIcons(from, $('wal-wd'), img('coins', 'ph-coins'), 8, (k, last) => {
-      audio.tone(1000 + k * 60, 0.06, 'triangle', 0.12);
+      audio.soundCoinStep(k);
       if (last) { setState(res.state); audio.soundHarvest(); engine.celebrate(); }
     });
     document.querySelectorAll('.fly-icon').forEach((el) => el.classList.add('coin'));
