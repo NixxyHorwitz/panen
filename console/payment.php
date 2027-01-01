@@ -21,7 +21,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'save_qris_settings') {
         setting_set($pdo, 'qris_enabled', isset($_POST['qris_enabled']) ? '1' : '0');
-        setting_set($pdo, 'qris_raw', trim($_POST['qris_raw'] ?? ''));
+        setting_set($pdo, 'cuanpay_qris', trim($_POST['cuanpay_qris'] ?? ''));
+        // API key & secret tidak pernah ditampilkan lagi; kosong = tetap pakai yang tersimpan
+        foreach (['cuanpay_api_key', 'cuanpay_secret'] as $k) {
+            $v = trim($_POST[$k] ?? '');
+            if ($v !== '') setting_set($pdo, $k, $v);
+        }
         $flash = '✅ Pengaturan QRIS disimpan!';
     }
 
@@ -39,6 +44,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $bank_on     = $s('bank_enabled','1') === '1';
 $qris_on     = $s('qris_enabled','1') === '1';
 $confirm_mode= $s('deposit_confirm_mode','manual');
+$gw          = cuanpay_config($pdo);
+$gw_ready    = cuanpay_ready($pdo);
+$gw_callback = preg_replace('#^http:#', 'https:', rtrim(base_url(''), '/')) . '/qris_callback.php';
 
 $pageTitle  = 'Rekening & Pembayaran';
 $activePage = 'payment';
@@ -162,9 +170,9 @@ require __DIR__ . '/partials/header.php';
   <div class="col-md-6">
     <div class="c-card h-100">
       <div class="c-card-header">
-        <span class="c-card-title">📱 QRIS</span>
-        <span class="badge px-2 py-1 rounded-pill <?= $qris_on ? 'b-success' : 'b-danger' ?>" style="font-size:11px">
-          <?= $qris_on ? '● Aktif' : '● Nonaktif' ?>
+        <span class="c-card-title">📱 QRIS Otomatis (Gateway)</span>
+        <span class="badge px-2 py-1 rounded-pill <?= $qris_on && $gw_ready ? 'b-success' : 'b-danger' ?>" style="font-size:11px">
+          <?= !$qris_on ? '● Nonaktif' : ($gw_ready ? '● Aktif' : '● Belum lengkap') ?>
         </span>
       </div>
       <div class="c-card-body">
@@ -180,23 +188,25 @@ require __DIR__ . '/partials/header.php';
             </div>
           </div>
           <div class="c-form-group">
-            <label class="c-label">QRIS Raw String</label>
-            <textarea name="qris_raw" class="c-form-control" rows="6"
-              placeholder="00020101021226..."><?= htmlspecialchars($s('qris_raw')) ?></textarea>
-            <div style="font-size:11px;color:#666;margin-top:4px">
-              Paste QRIS statis tanpa nominal (Tag 54 akan diisi otomatis sesuai input user).<br>
-              Kosongkan = QRIS dinonaktifkan otomatis.
-            </div>
+            <label class="c-label">Kode QRIS</label>
+            <input type="text" name="cuanpay_qris" class="c-form-control" value="<?= htmlspecialchars($gw['qris']) ?>" placeholder="contoh: panencuan-store-sembako" autocomplete="off">
+            <div style="font-size:11px;color:#666;margin-top:4px">Dari halaman QRIS di <?= htmlspecialchars(cuanpay_base_url()) ?></div>
           </div>
-          <?php if (!empty($s('qris_raw'))): ?>
-          <div style="margin-bottom:12px">
-            <label class="c-label">Preview QR (test nominal Rp 10.000)</label>
-            <div style="text-align:center;padding:8px;background:#1a1d27;border-radius:8px">
-              <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=<?= urlencode(qris_with_amount($s('qris_raw'), 10000)) ?>"
-                   alt="QR Preview" style="border-radius:6px">
-            </div>
+          <?php foreach (['cuanpay_api_key' => ['API Key', $gw['api_key']], 'cuanpay_secret' => ['Secret', $gw['secret']]] as $k => [$label, $val]): ?>
+          <div class="c-form-group">
+            <label class="c-label"><?= $label ?></label>
+            <input type="password" name="<?= $k ?>" class="c-form-control" autocomplete="new-password"
+                   placeholder="<?= $val !== '' ? 'Tersimpan (kosongkan bila tidak diganti)' : 'Belum diisi. Ambil di halaman Web tujuan' ?>">
           </div>
-          <?php endif; ?>
+          <?php endforeach; ?>
+          <div class="c-form-group">
+            <label class="c-label">URL Callback</label>
+            <div class="d-flex gap-2 align-items-center">
+              <code id="gw-callback" style="font-size:12px;overflow-wrap:anywhere"><?= htmlspecialchars($gw_callback) ?></code>
+              <button type="button" class="btn btn-sm btn-outline-info py-0" onclick="navigator.clipboard.writeText(document.getElementById('gw-callback').textContent)">Salin</button>
+            </div>
+            <div style="font-size:11px;color:#666;margin-top:4px">Isi di halaman Web tujuan. QRIS baru tampil ke user setelah ketiga isian di atas lengkap.</div>
+          </div>
           <button type="submit" class="btn btn-sm text-white w-100" style="background:var(--brand)">Simpan QRIS</button>
         </form>
       </div>

@@ -1,13 +1,13 @@
 <?php
 declare(strict_types=1);
 /**
- * Callback pembayaran QRIS dari aplikasi Cuan Forwarder (notifikasi HP).
- * Nominal di notifikasi (sudah termasuk kode unik) dicocokkan ke deposit pending.
+ * Callback pembayaran QRIS dari gateway pay.proservice.my.id.
+ * Ditandatangani HMAC (X-Cuan-Timestamp + X-Cuan-Signature), deposit dicari dari reference.
  *
- * JSON: { token, uid, package, app, title, text, posted_at, device }
+ * Jawaban selain 2xx membuat gateway mengirim ulang (maks 8x), jadi non-2xx hanya dipakai
+ * untuk kegagalan yang bisa sembuh bila diulang.
  */
 require_once __DIR__ . '/bootstrap.php';
-require_once __DIR__ . '/lib/forwarder.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -19,92 +19,76 @@ $reply = static function (array $data, int $code = 200): never {
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') $reply(['error' => 'Method Not Allowed'], 405);
 
-$rawBody = file_get_contents('php://input');
-$data = json_decode((string)$rawBody, true);
+$rawBody = (string)file_get_contents('php://input');
+if (!cuanpay_signature_valid($pdo, $rawBody, (string)($_SERVER['HTTP_X_CUAN_TIMESTAMP'] ?? ''), (string)($_SERVER['HTTP_X_CUAN_SIGNATURE'] ?? ''))) {
+    $reply(['status' => 'unauthorized', 'error' => 'Tanda tangan callback tidak valid.'], 401);
+}
+
+$data = json_decode($rawBody, true);
 if (!is_array($data)) $reply(['error' => 'Invalid JSON Payload'], 400);
+if (($data['event'] ?? '') !== 'payment.paid') $reply(['status' => 'ignored', 'message' => 'Event tidak dipakai.']);
 
-if (!forwarder_authorized($pdo, $data)) $reply(['status' => 'unauthorized', 'error' => 'Token forwarder salah atau belum diatur.'], 401);
+$reference = (string)($data['reference'] ?? '');
+$amount    = (float)($data['amount'] ?? 0);
 
-// Jangan simpan token di log
-unset($data['token']);
-$logPayload = json_encode($data, JSON_UNESCAPED_UNICODE);
+depo_ensure_schema($pdo);
+$st = $pdo->prepare("SELECT id, status, admin_note, amount, base_amount, pay_id FROM deposits WHERE pay_ref = ?");
+$st->execute([$reference]);
+$row = $reference !== '' ? $st->fetch() : false;
 
-// Notifikasi yang sama terkirim ulang (retry) → abaikan
-$uid = (string)($data['uid'] ?? '');
-if ($uid !== '') {
-    $dup = $pdo->prepare("SELECT id, status, deposit_id FROM payment_gateway_logs WHERE created_at >= NOW() - INTERVAL 2 DAY AND payload LIKE ? ORDER BY id DESC LIMIT 1");
-    $dup->execute(['%"uid":' . json_encode($uid) . '%']);
-    if ($row = $dup->fetch()) {
-        $reply(['status' => 'duplicate', 'log_id' => (int)$row['id'], 'previous_status' => $row['status'], 'deposit_id' => $row['deposit_id']]);
-    }
+// Callback bisa terkirim lebih dari sekali → yang sudah diproses diabaikan
+// (termasuk bila depositnya kemudian dibatalkan admin: saldo tidak boleh masuk lagi)
+if ($row) {
+    $dup = $pdo->prepare("SELECT id FROM payment_gateway_logs WHERE deposit_id = ? AND status IN ('matched','matched_expired','matched_manual') LIMIT 1");
+    $dup->execute([$row['id']]);
+    if ($dupId = $dup->fetchColumn()) $reply(['status' => 'duplicate', 'log_id' => (int)$dupId, 'deposit_id' => (int)$row['id']]);
 }
 
-try {
-    $pdo->prepare("INSERT INTO payment_gateway_logs (payload, status) VALUES (?, 'unmatched')")->execute([$logPayload]);
-    $log_id = (int)$pdo->lastInsertId();
-} catch (\Throwable $e) {
-    $reply(['error' => 'Failed to initialize log record', 'details' => $e->getMessage()], 500);
-}
-$setLog = static function (string $status, ?float $amount = null, ?int $depId = null) use ($pdo, $log_id): void {
-    $pdo->prepare("UPDATE payment_gateway_logs SET status = ?, extracted_amount = COALESCE(?, extracted_amount), deposit_id = COALESCE(?, deposit_id) WHERE id = ?")
-        ->execute([$status, $amount, $depId, $log_id]);
+$pdo->prepare("INSERT INTO payment_gateway_logs (payload, status, extracted_amount) VALUES (?, 'unmatched', ?)")
+    ->execute([json_encode($data, JSON_UNESCAPED_UNICODE), $amount]);
+$log_id = (int)$pdo->lastInsertId();
+$setLog = static function (string $status, int $depId) use ($pdo, $log_id): void {
+    $pdo->prepare("UPDATE payment_gateway_logs SET status = ?, deposit_id = ? WHERE id = ?")->execute([$status, $depId, $log_id]);
 };
 
-// Nominal: cari di teks, lalu judul & big text
-$amount = 0.0;
-foreach (['text', 'big_text', 'title'] as $f) {
-    $amount = forwarder_parse_amount((string)($data[$f] ?? ''));
-    if ($amount > 0) break;
-}
-if ($amount <= 0) {
-    $setLog('failed', 0.0);
-    $reply(['status' => 'ignored', 'message' => 'No valid amount found in text.']);
-}
-$setLog('unmatched', $amount);
+// Tidak bisa dicocokkan otomatis: tetap 2xx (diulang pun sama), admin menindaklanjuti dari log "tidak cocok"
+if (!$row) $reply(['status' => 'unmatched', 'log_id' => $log_id, 'message' => 'Reference tidak dikenal.']);
 
-if (setting($pdo, 'depo_unique_code_enabled', '0') !== '1') {
-    $setLog('disabled');
-    $reply(['status' => 'ignored', 'message' => 'Auto deposit disabled (unique code setting is off).']);
+$depId = (int)$row['id'];
+if ((string)($data['payment_id'] ?? '') !== (string)$row['pay_id']
+    || abs($amount - (float)$row['amount']) >= 0.01
+    || abs((float)($data['base_amount'] ?? 0) - (float)$row['base_amount']) >= 0.01) {
+    $reply(['status' => 'unmatched', 'log_id' => $log_id, 'message' => 'Nominal atau payment_id tidak sama dengan deposit.']);
 }
 
-// 1) Deposit pending dengan nominal persis sama (sudah termasuk kode unik)
-$st = $pdo->prepare("SELECT id FROM deposits WHERE amount = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 1");
-$st->execute([$amount]);
-$depId = (int)$st->fetchColumn();
-$late = false;
-
-// 2) Bayar telat: deposit expired (≤ 6 jam sejak dibuat) dengan nominal sama
-if (!$depId) {
-    $st = $pdo->prepare("SELECT id FROM deposits WHERE amount = ? AND status = 'rejected' AND admin_note = ? AND created_at >= NOW() - INTERVAL 6 HOUR ORDER BY created_at DESC LIMIT 1");
-    $st->execute([$amount, DEPO_EXPIRED_NOTE]);
-    $depId = (int)$st->fetchColumn();
-    $late = $depId > 0;
+// Sudah di-acc manual oleh admin sebelum callback datang
+if ($row['status'] === 'confirmed') {
+    $setLog('matched_manual', $depId);
+    $reply(['status' => 'already_confirmed', 'log_id' => $log_id, 'deposit_id' => $depId]);
 }
 
-if (!$depId) $reply(['status' => 'unmatched', 'log_id' => $log_id, 'amount' => $amount, 'message' => 'No matching pending deposit found for amount ' . $amount]);
+// Bayar setelah expired / dibatalkan user tetap masuk. Yang ditolak admin harus diputuskan admin.
+$closed = $row['status'] === 'rejected';
+if ($closed && !in_array((string)$row['admin_note'], [DEPO_EXPIRED_NOTE, DEPO_USER_CANCEL_NOTE], true)) {
+    $reply(['status' => 'unmatched', 'log_id' => $log_id, 'message' => 'Deposit sudah ditolak admin.']);
+}
 
-$res = depo_admin_confirm($pdo, $depId, true, 'Forwarder');
+$res = depo_admin_confirm($pdo, $depId, true, 'Gateway QRIS');
 if (!$res['ok']) {
-    $setLog('failed', null, $depId);
-    $reply(['status' => 'failed', 'error' => $res['message']], 500);
+    $setLog('failed', $depId);
+    error_log("[cuanpay] callback {$reference}: " . $res['message']);
+    $reply(['status' => 'failed', 'error' => 'Gagal memproses deposit.'], 500);
 }
-$setLog($late ? 'matched_expired' : 'matched', null, $depId);
+$late = $closed || !empty($data['late']);
+$setLog($late ? 'matched_expired' : 'matched', $depId);
 
-$dep  = $res['dep'];
-$comm = (float)$res['comm'];
-$msg  = depo_confirmed_tg_text($dep, $comm, $late ? 'Sukses via Forwarder (bayar setelah expired)' : 'Sukses via Forwarder',
-    'Pembayaran terverifikasi otomatis dari notifikasi ' . htmlspecialchars((string)($data['app'] ?? $data['package'] ?? 'HP')) . '.');
+$dep = $res['dep'];
+$msg = depo_confirmed_tg_text($dep, (float)$res['comm'], $late ? 'Sukses via Gateway QRIS (bayar telat)' : 'Sukses via Gateway QRIS',
+    'Pembayaran terverifikasi otomatis oleh gateway (' . htmlspecialchars($reference) . ').');
 if (!empty($dep['tg_msg_id'])) {
     edit_telegram_notif($pdo, (int)$dep['tg_msg_id'], $msg, []);
 } else {
     send_telegram_notif($pdo, $msg, [], 'depo');
 }
 
-$reply([
-    'status'     => $late ? 'matched_expired' : 'matched',
-    'message'    => 'Deposit confirmed successfully.',
-    'log_id'     => $log_id,
-    'deposit_id' => $depId,
-    'user_id'    => (int)$dep['user_id'],
-    'amount'     => (float)$dep['amount'],
-]);
+$reply(['status' => $late ? 'matched_expired' : 'matched', 'log_id' => $log_id, 'deposit_id' => $depId]);

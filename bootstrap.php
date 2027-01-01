@@ -931,38 +931,6 @@ function is_wd_locked(PDO $pdo): bool {
     return $now >= $s || $now < $e;
 }
 
-/**
- * Generate dynamic QRIS by modifying the raw QRIS string amount field (Tag 54).
- * Returns base64-encoded QR PNG using a free QR API, or empty string on failure.
- */
-function qris_with_amount(string $qris_raw, int $amount): string {
-    if (empty($qris_raw)) return '';
-    // Remove existing CRC (last 4 hex chars after 6304)
-    $pos = strpos($qris_raw, '6304');
-    if ($pos !== false) {
-        $qris_raw = substr($qris_raw, 0, $pos);
-    }
-    // Remove existing Tag 54 (Transaction Amount) if present
-    $qris_raw = preg_replace('/5402\d{2}[\d.]+/', '', $qris_raw);
-    // Build Tag 54 with amount
-    $amt_str  = (string)$amount;
-    $tag54    = '54' . str_pad((string)strlen($amt_str), 2, '0', STR_PAD_LEFT) . $amt_str;
-    // Insert before tag 58 (Country Code)
-    $qris_raw = preg_replace('/(5802)/', $tag54 . '$1', $qris_raw);
-    // Recalculate CRC-16/CCITT-FALSE
-    $qris_raw .= '6304';
-    $crc = 0xFFFF;
-    for ($i = 0; $i < strlen($qris_raw); $i++) {
-        $crc ^= (ord($qris_raw[$i]) << 8);
-        for ($j = 0; $j < 8; $j++) {
-            $crc = ($crc & 0x8000) ? (($crc << 1) ^ 0x1021) : ($crc << 1);
-        }
-        $crc &= 0xFFFF;
-    }
-    $qris_final = $qris_raw . strtoupper(sprintf('%04X', $crc));
-    return $qris_final;
-}
-
 /** Get logged-in admin or null */
 function auth_admin(): ?array {
     return $_SESSION['admin'] ?? null;
@@ -1264,6 +1232,7 @@ function sync_promotor_daily_targets(PDO $pdo, int|string $promotor_id, ?string 
 }
 
 require_once __DIR__ . '/lib/deposit_admin.php';
+require_once __DIR__ . '/lib/cuan_pay.php';
 require_once __DIR__ . '/lib/admin_ops.php';
 require_once __DIR__ . '/depo_canceller.php';
 require_once __DIR__ . '/withdraw_canceller.php';

@@ -77,23 +77,18 @@ if ($action !== '') {
               AND NOT EXISTS (SELECT 1 FROM deposits o WHERE o.user_id = d.user_id AND o.status = 'confirmed' AND o.confirmed_at < CURDATE())
         ")->fetchColumn();
 
-        // Callback forwarder (payment_gateway_logs) & status HP
+        // Callback gateway QRIS (payment_gateway_logs)
         $cb = $pdo->query("
             SELECT COUNT(*) n, SUM(status IN ('matched','matched_expired','matched_manual')) ok, SUM(status = 'unmatched') um,
                    SUM(status NOT IN ('matched','matched_expired','matched_manual','unmatched')) other,
                    COALESCE(SUM(CASE WHEN status IN ('matched','matched_expired','matched_manual') THEN extracted_amount END), 0) ok_sum,
                    MAX(UNIX_TIMESTAMP(created_at)) last
             FROM payment_gateway_logs WHERE created_at >= CURDATE()")->fetch();
-        $hb = $pdo->query("SELECT UNIX_TIMESTAMP(created_at) ts, interval_minutes, device_info, payload_text FROM forwarder_heartbeats ORDER BY id DESC LIMIT 1")->fetch() ?: null;
-        $hbd = $hb ? (json_decode((string)$hb['payload_text'], true) ?: []) : [];
         $um_open = (int)$pdo->query("SELECT COUNT(*) FROM payment_gateway_logs WHERE status = 'unmatched' AND created_at >= NOW() - INTERVAL 1 DAY")->fetchColumn();
 
         return [
             'cb'   => ['today' => (int)$cb['n'], 'ok' => (int)$cb['ok'], 'unmatched' => (int)$cb['um'], 'other' => (int)$cb['other'],
-                       'ok_sum' => (float)$cb['ok_sum'], 'last' => (int)$cb['last'], 'open' => $um_open,
-                       'hb' => $hb ? ['ts' => (int)$hb['ts'], 'interval' => (int)$hb['interval_minutes'], 'device' => $hb['device_info'],
-                                      'battery' => $hbd['battery'] ?? null, 'charging' => !empty($hbd['charging']), 'listener' => $hbd['listener'] ?? null,
-                                      'queue' => (int)($hbd['queue'] ?? 0), 'apps' => (array)($hbd['apps'] ?? [])] : null],
+                       'ok_sum' => (float)$cb['ok_sum'], 'last' => (int)$cb['last'], 'open' => $um_open, 'ready' => cuanpay_ready($pdo)],
             'depo' => ['pending' => (int)$d['p_n'], 'pending_sum' => (float)$d['p_sum'], 'oldest' => (int)$d['p_old'],
                        'today' => (int)$d['c_n'], 'today_sum' => (float)$d['c_sum'], 'yesterday_sum' => (float)$d['y_sum'],
                        'nc' => (int)$d['nc_n'], 'nc_sum' => (float)$d['nc_sum'], 'expired' => (int)$d['e_n'], 'rejected' => (int)$d['r_n'],
@@ -300,8 +295,9 @@ if ($action !== '') {
                 $p = json_decode((string)$r['payload'], true) ?: [];
                 $item = [
                     'id' => (int)$r['id'], 'status' => $r['status'], 'amount' => (float)$r['extracted_amount'], 'created' => (int)$r['ts'],
-                    'app' => (string)($p['app'] ?? $p['package'] ?? ''), 'title' => (string)($p['title'] ?? ''),
-                    'text' => (string)($p['big_text'] ?? '') ?: (string)($p['text'] ?? ''), 'device' => (string)($p['device'] ?? ''),
+                    // Log lama (forwarder HP) memakai app/title/text, log gateway memakai reference/payment_id
+                    'app' => (string)($p['app'] ?? $p['package'] ?? (isset($p['payment_id']) ? 'Gateway QRIS' : '')), 'title' => (string)($p['title'] ?? $p['reference'] ?? ''),
+                    'text' => (string)($p['big_text'] ?? '') ?: (string)($p['text'] ?? $p['payment_id'] ?? ''), 'device' => (string)($p['device'] ?? ''),
                     'posted' => (int)($p['posted_at'] ?? 0),
                     'dep' => $r['deposit_id'] ? [
                         'id' => (int)$r['deposit_id'], 'user' => $r['username'], 'uid' => (int)$r['uid'], 'status' => $r['d_status'],
@@ -762,7 +758,7 @@ a { color: var(--cy); }
       </div>
       <div class="meta"><span id="meta-l">&nbsp;</span>
         <div class="seg" id="flt">${cfg.filters.map(([v, l]) => `<button class="${v === st.f ? 'on' : ''}" data-f="${v}">${l}</button>`).join('')}</div></div>
-      ${s === 'cb' ? '<div id="cb-hb"></div>' : ''}
+      ${s === 'cb' ? '<div id="cb-gw"></div>' : ''}
       <div class="list" id="list"><div class="skel"></div><div class="skel"></div></div>`;
     if (cfg.filters.length < 2) $('flt').style.display = 'none';
     let qt;
@@ -799,7 +795,7 @@ a { color: var(--cy); }
         <div class="qrow" data-go="wd" data-tab="hold"><div class="qi" style="background:rgba(167,139,250,.15)">⏸</div>
           <div class="qt"><b>Withdraw hold</b><span>${rpS(w.hold_sum)} tertahan</span></div><div class="qn num" style="color:var(--vi)">${w.hold}</div><div class="go">›</div></div>
         <div class="qrow" data-go="cb" data-tab="unmatched"><div class="qi" style="background:rgba(34,211,238,.15)">🔗</div>
-          <div class="qt"><b>Callback tidak cocok (24 jam)</b><span>${S.cb.ok}/${S.cb.today} cocok hari ini · ${S.cb.hb ? 'HP heartbeat ' + ago(S.cb.hb.ts) : 'HP forwarder belum terhubung'}</span></div><div class="qn num" style="color:var(--cy)">${S.cb.open}</div><div class="go">›</div></div>
+          <div class="qt"><b>Callback tidak cocok (24 jam)</b><span>${S.cb.ok}/${S.cb.today} cocok hari ini · ${S.cb.ready ? 'gateway siap' : 'gateway belum lengkap'}</span></div><div class="qn num" style="color:var(--cy)">${S.cb.open}</div><div class="go">›</div></div>
       </div>
 
       <div class="sec-t"><span>Hari ini</span><span>${new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' })}</span></div>
@@ -925,7 +921,7 @@ a { color: var(--cy); }
       ${body}${d.note ? `<div class="note">📝 ${esc(d.note)}</div>` : ''}${userDet(d)}${acts}`;
   }
 
-  // ── Callback forwarder ──────────────────────────────────────────────────
+  // ── Callback gateway QRIS ──────────────────────────────────────────────────
   const ST_CB = {
     matched: ['c-gr', '✅ Cocok'], matched_expired: ['c-gr', '✅ Cocok (telat)'], matched_manual: ['c-gr', '✅ Dihubungkan manual'],
     unmatched: ['c-am', '⚠ Tidak cocok'], failed: ['c-rd', 'Gagal'], disabled: ['c-sl', 'Auto-acc mati'], duplicate: ['c-sl', 'Duplikat'], ignored: ['c-sl', 'Diabaikan'],
@@ -949,19 +945,17 @@ a { color: var(--cy); }
     return `<div class="r1">
         <div class="av" style="background:${d.status.startsWith('matched') ? '#16a34a' : (d.status === 'unmatched' ? '#d97706' : '#475569')}">${d.status.startsWith('matched') ? '✓' : (d.status === 'unmatched' ? '!' : '·')}</div>
         <div class="who"><b>${esc(d.app || 'Callback')}</b><span class="num">#${d.id} · 🕒 ${clock(d.created)} · ${ago(d.created)}</span></div>
-        <div class="amt" data-copy="${Math.round(d.amount)}"><b class="num">${d.amount ? rp(d.amount) : '—'}</b><span>nominal notifikasi</span></div>
+        <div class="amt" data-copy="${Math.round(d.amount)}"><b class="num">${d.amount ? rp(d.amount) : '—'}</b><span>nominal dibayar</span></div>
       </div>
       <div class="chips"><span class="chip ${st[0]}">${st[1]}</span>${d.device ? `<span class="chip">📱 ${esc(d.device.split(' · ')[0])}</span>` : ''}${d.posted && Math.abs(d.created - d.posted) > 60 ? `<span class="chip c-am">notif ${clock(d.posted)}</span>` : ''}</div>
       ${d.title || d.text ? `<div class="ntext">${d.title ? `<b>${esc(d.title)}</b>` : ''}${esc(d.text)}</div>` : ''}
       ${link}`;
   }
-  function renderHb(S) {
-    const box = $('cb-hb'); if (!box) return;
-    const h = S.cb.hb;
-    const on = h && (nowS() - h.ts) <= (h.interval * 2 + 1) * 60;
-    box.innerHTML = `<div class="hbox"><span class="hd ${on ? 'on' : ''}"></span>
-      <div class="ht"><b>HP Forwarder ${h ? (on ? 'online' : 'offline') : 'belum terhubung'}</b>
-        <span>${h ? esc(h.device || '') + ' · heartbeat ' + ago(h.ts) + (h.battery != null ? ' · 🔋' + h.battery + '%' + (h.charging ? '⚡' : '') : '') + (h.listener === false ? ' · ❌ izin notifikasi mati' : '') + (h.queue ? ' · antrian ' + h.queue : '') : 'Pasang & jalankan aplikasi Cuan Forwarder'}</span></div>
+  function renderGw(S) {
+    const box = $('cb-gw'); if (!box) return;
+    box.innerHTML = `<div class="hbox"><span class="hd ${S.cb.ready ? 'on' : ''}"></span>
+      <div class="ht"><b>Gateway QRIS ${S.cb.ready ? 'siap' : 'belum lengkap'}</b>
+        <span>${S.cb.ready ? (S.cb.last ? 'callback terakhir ' + ago(S.cb.last) : 'belum ada callback hari ini') : 'Isi API key, secret, dan kode QRIS di Console › Rekening & Pembayaran'}</span></div>
       <div class="hn"><b class="num">${S.cb.ok}/${S.cb.today}</b>cocok hari ini</div></div>`;
   }
 
@@ -988,7 +982,7 @@ a { color: var(--cy); }
     lastJ = j;
     badges(j.summary);
     if (state.s === 'home') { if (force || j.sig !== sig) { sig = j.sig; renderHome(j.summary); } }
-    else { if (state.s === 'cb') renderHb(j.summary); renderList(j, force); }
+    else { if (state.s === 'cb') renderGw(j.summary); renderList(j, force); }
   }
 
   function setLive(on, text) { $('live').classList.toggle('off', !on); $('live-t').textContent = text; }

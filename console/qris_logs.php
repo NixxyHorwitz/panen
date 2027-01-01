@@ -3,17 +3,12 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 staff_require('deposits');
 csrf_enforce();
-require_once dirname(__DIR__) . '/lib/forwarder.php';
 
 $flash = $flashType = '';
 
 // Handle Clear/Truncate Logs Action
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
-    if ($action === 'regen_forwarder_token') {
-        forwarder_token($pdo, true);
-        $flash = 'Token forwarder baru dibuat. Masukkan token baru ke aplikasi di HP.';
-    }
     if ($action === 'clear_qris_logs') {
         try {
             $pdo->query("TRUNCATE TABLE payment_gateway_logs");
@@ -35,14 +30,7 @@ $logs = $pdo->query("
     LIMIT 500
 ")->fetchAll();
 
-// Status aplikasi forwarder di HP
-$fwd_token = forwarder_token($pdo);
-$fwd_base  = preg_replace('#^http:#', 'https:', rtrim(base_url(''), '/'));
-$hb = $pdo->query("SELECT *, UNIX_TIMESTAMP(created_at) ts FROM forwarder_heartbeats ORDER BY id DESC LIMIT 1")->fetch() ?: null;
-$hb_data = $hb ? (json_decode((string)$hb['payload_text'], true) ?: []) : [];
-$hb_age = $hb ? time() - (int)$hb['ts'] : null;
-$hb_online = $hb && $hb_age <= ((int)$hb['interval_minutes'] * 2 + 1) * 60;
-$fwd_today = $pdo->query("SELECT SUM(status IN ('matched','matched_expired')) ok, SUM(status = 'unmatched') um, COUNT(*) n FROM payment_gateway_logs WHERE created_at >= CURDATE()")->fetch();
+$today = $pdo->query("SELECT SUM(status IN ('matched','matched_expired','matched_manual')) ok, SUM(status = 'unmatched') um FROM payment_gateway_logs WHERE created_at >= CURDATE()")->fetch();
 
 $pageTitle  = 'Log Payment QRIS';
 $activePage = 'qris_logs';
@@ -52,7 +40,7 @@ require __DIR__ . '/partials/header.php';
 <div class="mb-4 d-flex align-items-center justify-content-between flex-wrap gap-2">
   <div>
     <h5 class="mb-0 fw-bold">🤖 Log Payment Gateway QRIS</h5>
-    <div style="font-size:12px;color:#666;margin-top:2px">Audit pencocokan otomatis transaksi QRIS dengan deposit pending user</div>
+    <div style="font-size:12px;color:#666;margin-top:2px">Callback pembayaran dari gateway dan deposit yang terhubung</div>
   </div>
   <?php if (!empty($logs)): ?>
   <form method="POST" onsubmit="return confirm('Apakah Anda yakin ingin menghapus seluruh log payment gateway?')">
@@ -64,35 +52,9 @@ require __DIR__ . '/partials/header.php';
 </div>
 
 <div class="c-card mb-3">
-  <div class="c-card-header d-flex justify-content-between align-items-center"><span class="c-card-title">📱 Aplikasi Cuan Forwarder (HP)</span>
-    <span class="badge" style="background:<?= $hb_online ? '#16a34a' : '#b91c1c' ?>;padding:5px 9px;border-radius:7px"><?= $hb ? ($hb_online ? '● ONLINE' : '● OFFLINE') : 'Belum terhubung' ?></span></div>
-  <div class="c-card-body p-3" style="font-size:13px">
-    <div class="row g-3">
-      <div class="col-md-6">
-        <div style="color:#888;font-size:11px;font-weight:700;text-transform:uppercase">Alamat server (isi di aplikasi)</div>
-        <div class="d-flex gap-2 align-items-center mb-2"><code style="font-size:13px" id="fwd-url"><?= htmlspecialchars($fwd_base) ?></code>
-          <button type="button" class="btn btn-sm btn-outline-info py-0" onclick="navigator.clipboard.writeText(document.getElementById('fwd-url').textContent)">Salin</button></div>
-        <div style="color:#888;font-size:11px;font-weight:700;text-transform:uppercase">Token rahasia</div>
-        <div class="d-flex gap-2 align-items-center flex-wrap">
-          <code id="fwd-tok" data-tok="<?= htmlspecialchars($fwd_token) ?>" style="font-size:13px"><?= htmlspecialchars(substr($fwd_token, 0, 8)) ?>••••••••</code>
-          <button type="button" class="btn btn-sm btn-outline-secondary py-0" onclick="const e=document.getElementById('fwd-tok');e.textContent=e.dataset.tok">Tampilkan</button>
-          <button type="button" class="btn btn-sm btn-outline-info py-0" onclick="navigator.clipboard.writeText(document.getElementById('fwd-tok').dataset.tok)">Salin</button>
-          <form method="POST" class="d-inline" onsubmit="return confirm('Buat token baru? Aplikasi di HP harus diisi token baru.')"><?= csrf_field() ?><input type="hidden" name="action" value="regen_forwarder_token"><button class="btn btn-sm btn-outline-danger py-0">Ganti token</button></form>
-        </div>
-        <div style="color:#666;font-size:11px;margin-top:6px">Callback: <code>/qris_callback.php</code> · Heartbeat: <code>/api/heartbeat.php</code> · header <code>X-Forwarder-Token</code></div>
-      </div>
-      <div class="col-md-6">
-        <div class="row g-2">
-          <div class="col-6"><div style="color:#888;font-size:11px">Heartbeat terakhir</div><b><?= $hb ? ($hb_age < 60 ? $hb_age . ' detik lalu' : floor($hb_age / 60) . ' menit lalu') : '-' ?></b></div>
-          <div class="col-6"><div style="color:#888;font-size:11px">Perangkat</div><b><?= htmlspecialchars($hb['device_info'] ?? '-') ?></b></div>
-          <div class="col-6"><div style="color:#888;font-size:11px">Baterai</div><b><?= isset($hb_data['battery']) ? (int)$hb_data['battery'] . '%' . (!empty($hb_data['charging']) ? ' ⚡' : '') : '-' ?></b></div>
-          <div class="col-6"><div style="color:#888;font-size:11px">Izin baca notifikasi</div><b><?= isset($hb_data['listener']) ? ($hb_data['listener'] ? '✅ Aktif' : '❌ Mati') : '-' ?></b></div>
-          <div class="col-6"><div style="color:#888;font-size:11px">Antrian belum terkirim</div><b><?= (int)($hb_data['queue'] ?? 0) ?></b></div>
-          <div class="col-6"><div style="color:#888;font-size:11px">Hari ini</div><b><?= (int)$fwd_today['ok'] ?> cocok · <?= (int)$fwd_today['um'] ?> tidak cocok</b></div>
-          <div class="col-12"><div style="color:#888;font-size:11px">Aplikasi dipantau</div><b><?= htmlspecialchars(implode(', ', (array)($hb_data['apps'] ?? [])) ?: '-') ?></b></div>
-        </div>
-      </div>
-    </div>
+  <div class="c-card-body p-3 d-flex justify-content-between align-items-center flex-wrap gap-2" style="font-size:13px">
+    <span>Hari ini: <b><?= (int)$today['ok'] ?> cocok</b> · <b><?= (int)$today['um'] ?> tidak cocok</b></span>
+    <span>Gateway: <b><?= cuanpay_ready($pdo) ? 'siap' : 'belum lengkap' ?></b><?php if (staff_can('payment')): ?> · <a href="/console/payment" class="text-info">Atur</a><?php endif; ?></span>
   </div>
 </div>
 
@@ -128,6 +90,8 @@ require __DIR__ . '/partials/header.php';
                   <span class="badge b-success" style="padding: 4px 8px; border-radius: 6px;">Matched ✅</span>
                 <?php elseif ($log['status'] === 'matched_expired'): ?>
                   <span class="badge b-success" style="padding: 4px 8px; border-radius: 6px;">Matched (telat) ✅</span>
+                <?php elseif ($log['status'] === 'matched_manual'): ?>
+                  <span class="badge b-success" style="padding: 4px 8px; border-radius: 6px;">Matched (manual) ✅</span>
                 <?php elseif ($log['status'] === 'unmatched'): ?>
                   <span class="badge b-warn" style="padding: 4px 8px; border-radius: 6px; background:#FF6B35; color:#fff">Unmatched ⏳</span>
                 <?php elseif ($log['status'] === 'disabled'): ?>

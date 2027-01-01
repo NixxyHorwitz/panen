@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 const DEPO_EXPIRE_HOURS = 3;
 const DEPO_EXPIRED_NOTE = 'Expired otomatis (tidak dibayar 3 jam)';
+const DEPO_USER_CANCEL_NOTE = 'Dibatalkan oleh Pengguna';
 
 /** Teks & tombol Telegram untuk deposit yang expired (dipakai juga oleh webhook Refresh Status). */
 function depo_expired_tg(array $dep): array {

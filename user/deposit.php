@@ -5,12 +5,12 @@ require_once dirname(__DIR__) . '/auth/guard.php';
 $flash = $flashType = '';
 $min_deposit  = (float) setting($pdo, 'min_deposit', '10000');
 $bank_enabled = setting($pdo, 'bank_enabled', '1') === '1';
-$qris_enabled = setting($pdo, 'qris_enabled', '1') === '1';
+$qris_on      = setting($pdo, 'qris_enabled', '1') === '1' && cuanpay_ready($pdo);
 $bankName     = setting($pdo, 'bank_name', 'BCA');
 $bankAccount  = setting($pdo, 'bank_account', '-');
 $bankHolder   = setting($pdo, 'bank_holder', 'Admin');
-$qris_raw     = $_ENV['QRIS_RAW'] ?? '';
 
+// Kode unik lokal hanya untuk transfer bank; kode unik QRIS dihitung gateway
 $u_enabled = setting($pdo, 'depo_unique_code_enabled', '0') === '1';
 $u_min = (int)setting($pdo, 'depo_unique_code_min', '1');
 $u_max = (int)setting($pdo, 'depo_unique_code_max', '999');
@@ -120,27 +120,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
     $amount = (int) preg_replace('/\D/', '', $_POST['amount'] ?? '0');
     if ($amount < $min_deposit) {
         $flash = 'Minimal deposit ' . format_rp($min_deposit) . ' ya.'; $flashType = 'error';
-    } elseif (!$qris_enabled || empty($qris_raw)) {
+    } elseif (!$qris_on) {
         $flash = 'QRIS lagi gak tersedia nih.'; $flashType = 'error';
     } else {
-        [$dep_id] = depo_insert_with_code($pdo, $u_enabled, $amount, $u_start, $u_cap, function (int $total) use ($pdo, $user, &$amount) {
-            $amount = $total;
-            $pdo->prepare("INSERT INTO deposits (user_id,amount,method,status) VALUES (?,?,'qris','pending')")
-                ->execute([$user['id'], $total]);
-            return $pdo->lastInsertId();
-        });
-        
-        $merchant_name = 'Unknown';
-        $idx = 0;
-        while ($idx < strlen($qris_raw) - 4) {
-            $tag = substr($qris_raw, $idx, 2);
-            $len = (int)substr($qris_raw, $idx+2, 2);
-            if ($tag === '59') {
-                $merchant_name = substr($qris_raw, $idx+4, $len);
-                break;
-            }
-            $idx += 4 + $len;
+        // Buat pembayaran di gateway dulu; deposit baru disimpan bila QR-nya sudah jadi
+        $pay_ref = cuanpay_new_reference();
+        $created = cuanpay_create($pdo, $pay_ref, $amount, DEPO_EXPIRE_HOURS * 60);
+        if (!$created['ok']) {
+            $flash = 'QRIS lagi gangguan, coba lagi sebentar ya.'; $flashType = 'error';
+            goto end_dep;
         }
+        $pay = $created['pay'];
+        $base_amount = $amount;
+        $amount = $pay['amount']; // sudah termasuk kode unik dari gateway
+
+        pdo_reconnect($pdo); // koneksi bisa putus selama menunggu gateway
+        depo_ensure_schema($pdo);
+        $pdo->prepare("INSERT INTO deposits (user_id,amount,base_amount,method,status,pay_ref,pay_id,qris_image) VALUES (?,?,?,'qris','pending',?,?,?)")
+            ->execute([$user['id'], $amount, $base_amount, $pay_ref, $pay['payment_id'], $pay['qris_image']]);
+        $dep_id = $pdo->lastInsertId();
 
         $fmt_amount = format_rp((float)$amount);
         $msg = "📢 <b>DEPOSIT BARU ({$fmt_amount})</b>\n";
@@ -148,7 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
         $msg .= "👤 <b>User:</b> <code>" . htmlspecialchars($user['username']) . "</code>\n";
         $msg .= "💵 <b>Amount:</b> <code>" . format_rp((float)$amount) . "</code>\n";
         $msg .= "🕒 <b>Time:</b> <code>" . date('d-m-Y H:i:s') . " WIB</code>\n";
-        $msg .= "🏪 <b>QRIS:</b> <code>" . htmlspecialchars($merchant_name) . "</code>\n";
+        $msg .= "🧾 <b>Ref:</b> <code>" . htmlspecialchars($pay_ref) . "</code>\n";
         $msg .= "💳 <b>Method:</b> <code>QRIS Otomatis</code>\n";
         $msg .= "⏳ <b>Status:</b> <code>Pending</code>\n";
         $msg .= "━━━━━━━━━━━━━━━━━━━━━━\n";
@@ -165,6 +163,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
     }
 }
 end_dep:
+// Token lama sudah hangus saat POST; form yang tampil lagi harus memakai token baru
+if (empty($_SESSION[$_ftk])) $_SESSION[$_ftk] = bin2hex(random_bytes(16));
+$_form_token = $_SESSION[$_ftk];
 
 $deps = $pdo->prepare("SELECT * FROM deposits WHERE user_id=? ORDER BY created_at DESC LIMIT 6");
 $deps->execute([$user['id']]); $deps = $deps->fetchAll();
@@ -308,7 +309,7 @@ require dirname(__DIR__) . '/partials/header.php';
   </div>
   <?php endif; ?>
 
-  <?php if (!$bank_enabled && (!$qris_enabled || empty($qris_raw))): ?>
+  <?php if (!$bank_enabled && !$qris_on): ?>
   <div class="g-panel g-empty" data-rv>
     <img src="/assets/img/icons3d/lock.png" alt="">
     <b>Deposit sedang offline</b>
@@ -346,18 +347,11 @@ require dirname(__DIR__) . '/partials/header.php';
     </div>
   </section>
 
-  <?php if ($u_enabled): ?>
-  <div class="depo-u-pill">
-    <i class="ph-fill ph-lightning"></i>
-    <span id="u-code-txt">Kode unik <strong>+Rp <?= $u_start ?></strong> ditambahkan otomatis (naik kalau sudah dipakai).</span>
-  </div>
-  <?php endif; ?>
-
   <!-- Cara bayar + kirim -->
   <section class="g-panel" data-rv style="--d:.1s">
     <div class="dp-pay-h"><span class="g-ribbon"><img src="/assets/img/icons3d/shop.png" alt="">Cara Bayar</span></div>
     <div class="dp-methods">
-      <?php if ($qris_enabled && !empty($qris_raw)): ?>
+      <?php if ($qris_on): ?>
       <button type="button" class="depo-segment-btn active" id="seg-btn-qris" onclick="switchMethod('qris')">
         <span class="ic"><img src="/assets/qris.png?v=3" alt="QRIS"></span>
         <span class="t"><b>QRIS <em>OTOMATIS</em></b><small>Semua e-wallet &amp; m-banking</small></span>
@@ -365,7 +359,7 @@ require dirname(__DIR__) . '/partials/header.php';
       </button>
       <?php endif; ?>
       <?php if ($bank_enabled): ?>
-      <button type="button" class="depo-segment-btn <?= (!$qris_enabled || empty($qris_raw)) ? 'active' : '' ?>" id="seg-btn-bank" onclick="switchMethod('bank')">
+      <button type="button" class="depo-segment-btn <?= !$qris_on ? 'active' : '' ?>" id="seg-btn-bank" onclick="switchMethod('bank')">
         <span class="ic"><img src="/assets/img/icons3d/barn.png" alt=""></span>
         <span class="t"><b>Transfer <?= htmlspecialchars($bankName) ?></b><small>Upload bukti · dicek admin</small></span>
         <span class="radio"></span>
@@ -373,13 +367,17 @@ require dirname(__DIR__) . '/partials/header.php';
       <?php endif; ?>
     </div>
 
-    <?php if ($qris_enabled && !empty($qris_raw)): ?>
+    <?php if ($qris_on): ?>
     <div class="depo-form-box active" id="form-box-qris">
       <form method="POST" id="form-qris-submit" onsubmit="return validateDepoSubmit(event, 'qris')">
         <?= csrf_field() ?>
         <input type="hidden" name="form_token" value="<?= htmlspecialchars($_form_token) ?>">
         <input type="hidden" name="action" value="submit_qris">
         <input type="hidden" name="amount" id="qris-hidden-amount" value="<?= (int)$min_deposit ?>">
+        <div class="depo-u-pill">
+          <i class="ph-fill ph-lightning"></i>
+          <span>Nominal ditambah kode unik kecil dan ikut masuk ke Saldo Beli. Totalnya tampil di halaman bayar.</span>
+        </div>
         <button type="submit" class="depo-action-btn g-btn gold shine no-dbl-submit" id="btn-submit-qris">
           <img src="/assets/qris.png?v=3" alt="QRIS" class="qris-logo"><span>Bayar sekarang</span><i class="ph-bold ph-arrow-right"></i>
         </button>
@@ -389,7 +387,7 @@ require dirname(__DIR__) . '/partials/header.php';
     <?php endif; ?>
 
     <?php if ($bank_enabled): ?>
-    <div class="depo-form-box <?= (!$qris_enabled || empty($qris_raw)) ? 'active' : '' ?>" id="form-box-bank">
+    <div class="depo-form-box <?= !$qris_on ? 'active' : '' ?>" id="form-box-bank">
       <div class="depo-bank-box">
         <span class="g-slot sm"><img src="/assets/img/icons3d/barn.png" alt=""></span>
         <div class="depo-bank-meta">
@@ -405,6 +403,12 @@ require dirname(__DIR__) . '/partials/header.php';
         <input type="hidden" name="form_token" value="<?= htmlspecialchars($_form_token) ?>">
         <input type="hidden" name="action" value="submit_bank">
         <input type="hidden" name="amount" id="bank-hidden-amount" value="<?= (int)$min_deposit ?>">
+        <?php if ($u_enabled): ?>
+        <div class="depo-u-pill">
+          <i class="ph-fill ph-lightning"></i>
+          <span id="u-code-txt">Kode unik <strong>+Rp <?= $u_start ?></strong> ditambahkan otomatis (naik kalau sudah dipakai).</span>
+        </div>
+        <?php endif; ?>
         <div class="depo-upload-compact">
           <input type="file" name="proof" id="proof-file-input" class="depo-upload-input" accept="image/*" required onchange="handleProofSelect(this)">
           <div class="depo-upload-icon" id="proof-icon-box"><img src="/assets/img/icons3d/receipt.png" alt=""></div>
@@ -475,7 +479,7 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 
 <script>
-let currentMethod = '<?= ($qris_enabled && !empty($qris_raw)) ? "qris" : "bank" ?>';
+let currentMethod = '<?= $qris_on ? "qris" : "bank" ?>';
 const minDeposit = <?= (int)$min_deposit ?>;
 
 function formatRp(n) {
@@ -493,13 +497,14 @@ function switchMethod(method) {
   if (btnBank) btnBank.classList.toggle('active', method === 'bank');
   if (boxQris) boxQris.classList.toggle('active', method === 'qris');
   if (boxBank) boxBank.classList.toggle('active', method === 'bank');
+  previewUniqueCode(parseInt(document.getElementById('master-amount-input')?.value || '0') || 0);
 }
 
 const uniqueEnabled = <?= $u_enabled ? 'true' : 'false' ?>;
 let uniqueTimer = null;
 function previewUniqueCode(val) {
   const txt = document.getElementById('u-code-txt');
-  if (!uniqueEnabled || !txt || val < minDeposit) return;
+  if (!uniqueEnabled || !txt || currentMethod !== 'bank' || val < minDeposit) return;
   clearTimeout(uniqueTimer);
   uniqueTimer = setTimeout(() => {
     fetch('/deposit?action=unique_preview&amount=' + val, { credentials: 'same-origin' })

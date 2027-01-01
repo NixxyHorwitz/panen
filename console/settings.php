@@ -34,9 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         foreach (['bank_name','bank_account','bank_holder'] as $k) {
             if (isset($_POST[$k])) setting_set($pdo, $k, clean_input($_POST[$k]));
         }
-        // QRIS raw
-        if (isset($_POST['qris_raw'])) setting_set($pdo, 'qris_raw', trim($_POST['qris_raw']));
-        $flash = 'Info rekening & QRIS berhasil disimpan!';
+        $flash = 'Info rekening berhasil disimpan!';
     }
 
     if ($action === 'save_maintenance') {
@@ -265,12 +263,12 @@ $tabs = [
             
             <div style="border-top:1px solid #2d3149;margin:20px 0 16px;"></div>
             
-            <h6 style="font-weight:800;font-size:14px;margin-bottom:12px;color:var(--brand)">🔢 Kode Unik Deposit</h6>
+            <h6 style="font-weight:800;font-size:14px;margin-bottom:12px;color:var(--brand)">🔢 Kode Unik Transfer Bank</h6>
             <div class="c-form-group mb-2">
               <div class="form-check ms-1">
                 <input class="form-check-input" type="checkbox" name="depo_unique_code_enabled" id="depo_unique_code_enabled" value="1" <?= $s('depo_unique_code_enabled','0')==='1'?'checked':'' ?>>
                 <label class="form-check-label text-secondary" for="depo_unique_code_enabled" style="font-size:13px;font-weight:700">
-                  Aktifkan Kode Unik (Otomatis ditambahkan ke nominal transfer)
+                  Aktifkan Kode Unik untuk transfer bank (kode unik QRIS diatur gateway)
                 </label>
               </div>
             </div>
@@ -354,7 +352,7 @@ $tabs = [
   <div class="stab-pane <?= $active_tab==='bank'?'active':'' ?>" id="tab-bank">
     <div class="row g-3"><div class="col-md-6">
       <div class="c-card mb-3">
-        <div class="c-card-header"><span class="c-card-title">🏦 Info Rekening & QRIS</span></div>
+        <div class="c-card-header"><span class="c-card-title">🏦 Info Rekening</span></div>
         <div class="c-card-body">
           <form method="POST">
             <?= csrf_field() ?><input type="hidden" name="action" value="save_bank">
@@ -364,10 +362,8 @@ $tabs = [
               <input type="text" name="bank_account" class="c-form-control" value="<?= htmlspecialchars($s('bank_account')) ?>"></div>
             <div class="c-form-group"><label class="c-label">Nama Pemilik</label>
               <input type="text" name="bank_holder" class="c-form-control" value="<?= htmlspecialchars($s('bank_holder')) ?>"></div>
-            <div class="c-form-group"><label class="c-label">QRIS Raw String <small style="color:#888">(paste string QRIS statis tanpa CRC)</small></label>
-              <textarea name="qris_raw" class="c-form-control" rows="4" placeholder="00020101021226..."><?= htmlspecialchars($s('qris_raw')) ?></textarea>
-              <small style="color:#888">Kosongkan jika tidak menggunakan QRIS</small></div>
-            <button type="submit" class="btn btn-sm text-white" style="background:var(--brand)">Simpan Rekening & QRIS</button>
+            <div style="color:#888;font-size:12px;margin-bottom:12px">QRIS diatur di <a href="/console/payment">Rekening & Pembayaran</a>.</div>
+            <button type="submit" class="btn btn-sm text-white" style="background:var(--brand)">Simpan Rekening</button>
           </form>
         </div>
       </div>

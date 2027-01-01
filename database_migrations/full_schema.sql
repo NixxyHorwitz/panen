@@ -104,7 +104,12 @@ CREATE TABLE IF NOT EXISTS `deposits` (
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `confirmed_at` datetime DEFAULT NULL,
   `tg_msg_id` int(11) DEFAULT NULL,
+  `pay_ref` varchar(64) DEFAULT NULL,
+  `pay_id` varchar(64) DEFAULT NULL,
+  `base_amount` decimal(15,2) DEFAULT NULL,
+  `qris_image` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pay_ref` (`pay_ref`),
   KEY `idx_user` (`user_id`),
   KEY `idx_status` (`status`),
   CONSTRAINT `deposits_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE

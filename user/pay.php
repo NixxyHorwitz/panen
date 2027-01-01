@@ -29,16 +29,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'check
     exit;
 }
 
-// ── PHP Proxy: download QR image (avoid exposing external URL to browser) ──
+// QR dari gateway (sudah berisi nominal). Gateway mencabutnya setelah lunas / lewat batas bayar.
+$qr_url = cuanpay_is_gateway_url((string)($dep['qris_image'] ?? '')) ? (string)$dep['qris_image'] : '';
+
+// ── Unduh QR lewat server (tautan beda domain tidak bisa dipaksa jadi unduhan) ──
 if (($_GET['action'] ?? '') === 'dl_qr') {
-    $qris_raw_dl = $_ENV['QRIS_RAW'] ?? '';
-    $qris_str_dl = !empty($qris_raw_dl) ? qris_with_amount($qris_raw_dl, (int)(float)$dep['amount']) : '';
-    if (!$qris_str_dl) { http_response_code(404); exit('QR not available'); }
-    $remote = 'https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=' . urlencode($qris_str_dl);
-    $img    = @file_get_contents($remote);
-    if (!$img) { http_response_code(502); exit('Failed to generate QR'); }
-    header('Content-Type: image/png');
-    header('Content-Disposition: attachment; filename="QRIS-PanenCuan-dep' . $dep_id . '.png"');
+    if (!$qr_url || $dep['status'] !== 'pending') { http_response_code(404); exit('QR not available'); }
+    $ch = curl_init($qr_url);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10]);
+    $img  = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $mime = strtok((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE), ';');
+    curl_close($ch);
+    $exts = ['image/png' => 'png', 'image/svg+xml' => 'svg', 'image/jpeg' => 'jpg', 'image/webp' => 'webp', 'image/gif' => 'gif'];
+    if (!is_string($img) || $code !== 200 || !isset($exts[$mime])) { http_response_code(502); exit('Failed to load QR'); }
+    header('Content-Type: ' . $mime);
+    header('Content-Disposition: attachment; filename="QRIS-PanenCuan-dep' . $dep_id . '.' . $exts[$mime] . '"');
     header('Content-Length: ' . strlen($img));
     header('Cache-Control: no-store');
     echo $img;
@@ -47,10 +53,9 @@ if (($_GET['action'] ?? '') === 'dl_qr') {
 
 if ($dep['status'] === 'confirmed') redirect('/history');
 
-$qris_raw     = $_ENV['QRIS_RAW'] ?? '';
 $confirm_mode = setting($pdo, 'deposit_confirm_mode', 'manual');
 $amount       = (float)$dep['amount'];
-$qris_str     = !empty($qris_raw) ? qris_with_amount($qris_raw, (int)$amount) : '';
+$unique_code  = !empty($dep['base_amount']) ? (int)($amount - (float)$dep['base_amount']) : 0;
 $_favicon     = setting($pdo, 'favicon_path', '');
 $fav_url      = $_favicon ? '/' . ltrim($_favicon, '/') : '';
 
@@ -107,8 +112,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'uploa
 // Cancel
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cancel_deposit') {
     if (time() - strtotime($dep['created_at']) >= 60) {
-        $pdo->prepare("UPDATE deposits SET status='rejected', admin_note='Dibatalkan oleh Pengguna' WHERE id=? AND user_id=? AND status='pending'")
-            ->execute([$dep_id, $user['id']]);
+        $pdo->prepare("UPDATE deposits SET status='rejected', admin_note=? WHERE id=? AND user_id=? AND status='pending'")
+            ->execute([DEPO_USER_CANCEL_NOTE, $dep_id, $user['id']]);
         redirect('/deposit');
     } else {
         $flash = 'Harap tunggu 1 menit sejak deposit dibuat sebelum membatalkan.'; $flashType = 'error';
@@ -121,9 +126,6 @@ $expire_total     = DEPO_EXPIRE_HOURS * 3600;
 $expire_secs      = max(0, $expire_total - (time() - $created_ts));
 $cancel_secs_left = max(0, 60   - (time() - $created_ts));   // sisa cooldown batal
 
-$qr_url      = !empty($qris_str)
-    ? 'https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=' . urlencode($qris_str)
-    : '';
 $qr_dl_url   = '?id=' . $dep_id . '&action=dl_qr';
 
 $pageTitle  = 'Kasir QRIS';
@@ -264,8 +266,8 @@ require dirname(__DIR__) . '/partials/header.php';
       <div class="t">
         <small>Total tagihan</small>
         <b><?= format_rp((float)$amount) ?></b>
-        <?php if (setting($pdo, 'depo_unique_code_enabled', '0') === '1'): ?>
-          <span class="u">Bayar persis sampai digit terakhir (termasuk kode unik)</span>
+        <?php if ($unique_code > 0): ?>
+          <span class="u"><?= format_rp((float)$dep['base_amount']) ?> + kode unik <?= $unique_code ?>. Bayar persis sampai digit terakhir.</span>
         <?php endif; ?>
       </div>
       <button type="button" class="pay-copy-btn g-btn gold sm" id="btn-copy-amt" onclick="copyAmount()"><i class="ph-bold ph-copy"></i><span id="copy-amt-txt">Salin</span></button>
@@ -281,7 +283,7 @@ require dirname(__DIR__) . '/partials/header.php';
       <a href="<?= htmlspecialchars($qr_url) ?>" target="_blank" rel="noopener" class="g-btn soft sm"><i class="ph-bold ph-arrows-out-simple"></i>Perbesar</a>
     </div>
     <?php else: ?>
-    <div class="py-flash error"><i class="ph-fill ph-warning-circle"></i><span>QRIS belum dikonfigurasi. Hubungi Admin.</span></div>
+    <div class="py-flash error"><i class="ph-fill ph-warning-circle"></i><span>QR untuk deposit ini sudah tidak tersedia. Sudah bayar? Kirim buktinya di bawah. Belum? Batalkan lalu buat deposit baru.</span></div>
     <?php endif; ?>
   </section>
 

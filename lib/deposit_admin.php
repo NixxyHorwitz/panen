@@ -21,6 +21,19 @@ function depo_ensure_schema(PDO $pdo): void {
             $pdo->exec("ALTER TABLE deposits ADD COLUMN IF NOT EXISTS no_commission TINYINT(1) NOT NULL DEFAULT 0 AFTER admin_note");
         } catch (\Throwable) {}
     }
+    // Data pembayaran gateway QRIS (lib/cuan_pay.php)
+    try {
+        $pdo->query("SELECT pay_ref FROM deposits LIMIT 0");
+    } catch (\Throwable) {
+        try {
+            $pdo->exec("ALTER TABLE deposits
+                ADD COLUMN pay_ref VARCHAR(64) DEFAULT NULL,
+                ADD COLUMN pay_id VARCHAR(64) DEFAULT NULL,
+                ADD COLUMN base_amount DECIMAL(15,2) DEFAULT NULL,
+                ADD COLUMN qris_image VARCHAR(255) DEFAULT NULL,
+                ADD UNIQUE KEY uq_pay_ref (pay_ref)");
+        } catch (\Throwable) {}
+    }
 }
 
 function depo_method_label(array $dep): string {
